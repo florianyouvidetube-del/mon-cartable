@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- Handle -->
+  <path d="M196 154v-24c0-26 22-46 60-46s60 20 60 46v24" fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
+  <!-- Backpack body -->
+  <rect x="128" y="152" width="256" height="260" rx="56" fill="#FFFFFF"/>
+  <!-- Top flap -->
+  <path d="M128 212c0-33 27-60 60-60h136c33 0 60 27 60 60v24c0 18-14 32-32 32H160c-18 0-32-14-32-32v-24z" fill="#EFF6FF"/>
+  <!-- Front pocket -->
+  <rect x="176" y="294" width="160" height="84" rx="22" fill="#DBEAFE"/>
+  <!-- Checkmark badge -->
+  <circle cx="352" cy="364" r="54" fill="#10B981" stroke="#2563EB" stroke-width="10"/>
+  <path d="M328 364l17 17 34-34" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
