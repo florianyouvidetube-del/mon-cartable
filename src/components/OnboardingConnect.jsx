@@ -17,6 +17,8 @@ import {
   MapPin,
   X,
   Camera,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   apiEcoleDirecteLogin,
@@ -35,7 +37,8 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
   // ÉcoleDirecte state
   const [edUser, setEdUser] = useState('');
   const [edPass, setEdPass] = useState('');
-  const [edQcm, setEdQcm] = useState(null); // { token, question, propositions }
+  const [showEdPass, setShowEdPass] = useState(false);
+  const [edQcm, setEdQcm] = useState(null); // { token, gtk, cookie, question, propositions }
 
   // Pronote state
   const [pronoteTab, setPronoteTab] = useState('credentials'); // 'credentials' | 'qr'
@@ -48,6 +51,7 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
   const [showManualUrl, setShowManualUrl] = useState(false);
   const [pnUser, setPnUser] = useState('');
   const [pnPass, setPnPass] = useState('');
+  const [showPnPass, setShowPnPass] = useState(false);
   const [pnKind, setPnKind] = useState('student');
   const [pnQrJson, setPnQrJson] = useState('');
   const [pnQrScanned, setPnQrScanned] = useState(false);
@@ -396,20 +400,36 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
                   onChange={(e) => setEdUser(e.target.value)}
                   placeholder="ex: prenom.nom"
                   autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                 />
               </label>
 
               <label className="field">
                 <span>Mot de passe</span>
-                <input
-                  type="password"
-                  value={edPass}
-                  onChange={(e) => setEdPass(e.target.value)}
-                  placeholder="••••••••"
-                  autoComplete="current-password"
-                  required
-                />
+                <div className="password-input-wrap">
+                  <input
+                    type={showEdPass ? 'text' : 'password'}
+                    value={edPass}
+                    onChange={(e) => setEdPass(e.target.value)}
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="eye-btn"
+                    onClick={() => setShowEdPass((v) => !v)}
+                    aria-label={showEdPass ? 'Masquer' : 'Afficher'}
+                  >
+                    {showEdPass ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
               </label>
 
               <button type="submit" className="btn-primary" disabled={loading}>
@@ -630,20 +650,36 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
                     onChange={(e) => setPnUser(e.target.value)}
                     placeholder="Identifiant Pronote"
                     autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     required
                   />
                 </label>
 
                 <label className="field">
                   <span>Mot de passe</span>
-                  <input
-                    type="password"
-                    value={pnPass}
-                    onChange={(e) => setPnPass(e.target.value)}
-                    placeholder="••••••••"
-                    autoComplete="current-password"
-                    required
-                  />
+                  <div className="password-input-wrap">
+                    <input
+                      type={showPnPass ? 'text' : 'password'}
+                      value={pnPass}
+                      onChange={(e) => setPnPass(e.target.value)}
+                      placeholder="••••••••"
+                      autoComplete="current-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="eye-btn"
+                      onClick={() => setShowPnPass((v) => !v)}
+                      aria-label={showPnPass ? 'Masquer' : 'Afficher'}
+                    >
+                      {showPnPass ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
                 </label>
               </>
             ) : (

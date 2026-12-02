@@ -443,6 +443,34 @@ h1, h2, h3, p {
   background: #fff;
 }
 
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap input {
+  padding-right: 44px;
+}
+
+.eye-btn {
+  position: absolute;
+  right: 8px;
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.eye-btn:hover {
+  color: var(--ink);
+}
+
 .two-col {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -29,6 +29,7 @@ async function getGtkSession() {
 
 async function edPost(path, payload, { token = '', gtk = '', cookie = '' } = {}) {
   const headers = {
+    Accept: 'application/json, text/plain, */*',
     'Content-Type': 'application/x-www-form-urlencoded',
     'User-Agent': USER_AGENT,
     Origin: 'https://www.ecoledirecte.com',
@@ -75,13 +76,20 @@ export function normalizeEdSubject(raw) {
     .replace(/histoire[- ]geographie/i, 'Histoire-Géo');
 }
 
-export async function loginEcoleDirecte({ identifiant, motdepasse, fa = null, gtkSession = null }) {
+export async function loginEcoleDirecte({
+  identifiant,
+  motdepasse,
+  fa = null,
+  gtkSession = null,
+  _retriedEncoded = false,
+}) {
   const { gtk, cookie } = gtkSession?.gtk ? gtkSession : await getGtkSession();
 
   const loginPayload = {
     identifiant,
-    motdepasse,
+    motdepasse: _retriedEncoded ? encodeURIComponent(motdepasse) : motdepasse,
     isReLogin: false,
+    sesouvenir: false,
     uuid: '',
   };
   if (fa && fa.cn && fa.cv) {
@@ -93,6 +101,20 @@ export async function loginEcoleDirecte({ identifiant, motdepasse, fa = null, gt
     loginPayload,
     { gtk, cookie }
   );
+
+  // If 505 and password has special characters, retry once with encodeURIComponent(motdepasse)
+  if (
+    json.code === 505 &&
+    !_retriedEncoded &&
+    encodeURIComponent(motdepasse) !== motdepasse
+  ) {
+    return loginEcoleDirecte({
+      identifiant,
+      motdepasse,
+      fa,
+      _retriedEncoded: true,
+    });
+  }
 
   // Double authentication QCM required
   if (json.code === 250) {
@@ -116,7 +138,8 @@ export async function loginEcoleDirecte({ identifiant, motdepasse, fa = null, gt
   }
 
   if (json.code !== 200) {
-    throw new Error(json.message || 'Identifiants ÉcoleDirecte invalides.');
+    const msg = json.message || 'Identifiants ÉcoleDirecte invalides.';
+    throw new Error(json.code ? `${msg} (code ${json.code})` : msg);
   }
 
   const accounts = json.data?.accounts || [];
