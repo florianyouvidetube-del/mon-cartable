@@ -44,7 +44,7 @@ app.post('/api/ecoledirecte/login', async (req, res) => {
 
 app.post('/api/ecoledirecte/qcm', async (req, res) => {
   try {
-    const { identifiant, motdepasse, token, choiceRaw } = req.body || {};
+    const { identifiant, motdepasse, token, choiceRaw, gtk, cookie } = req.body || {};
     if (!identifiant || !motdepasse || !token || !choiceRaw) {
       return res.status(400).json({ error: 'Paramètres QCM incomplets.' });
     }
@@ -53,6 +53,8 @@ app.post('/api/ecoledirecte/qcm', async (req, res) => {
       motdepasse,
       token,
       choiceRaw,
+      gtk,
+      cookie,
     });
     res.json(result);
   } catch (err) {

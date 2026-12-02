@@ -15,8 +15,8 @@ export function apiEcoleDirecteLogin({ identifiant, motdepasse, fa }) {
   return postJson('/api/ecoledirecte/login', { identifiant, motdepasse, fa });
 }
 
-export function apiEcoleDirecteQcm({ identifiant, motdepasse, token, choiceRaw }) {
-  return postJson('/api/ecoledirecte/qcm', { identifiant, motdepasse, token, choiceRaw });
+export function apiEcoleDirecteQcm({ identifiant, motdepasse, token, choiceRaw, gtk, cookie }) {
+  return postJson('/api/ecoledirecte/qcm', { identifiant, motdepasse, token, choiceRaw, gtk, cookie });
 }
 
 export function apiEcoleDirecteTimetable({ token, studentId }) {

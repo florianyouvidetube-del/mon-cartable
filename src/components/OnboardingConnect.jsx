@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import jsQR from 'jsqr';
 import {
   Backpack,
   GraduationCap,
@@ -15,6 +16,7 @@ import {
   Search,
   MapPin,
   X,
+  Camera,
 } from 'lucide-react';
 import {
   apiEcoleDirecteLogin,
@@ -48,7 +50,45 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
   const [pnPass, setPnPass] = useState('');
   const [pnKind, setPnKind] = useState('student');
   const [pnQrJson, setPnQrJson] = useState('');
+  const [pnQrScanned, setPnQrScanned] = useState(false);
   const [pnPin, setPnPin] = useState('');
+
+  async function handleQrPhotoUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError('');
+    try {
+      const imgUrl = URL.createObjectURL(file);
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = imgUrl;
+      });
+      URL.revokeObjectURL(imgUrl);
+
+      const maxDim = 1200;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(imageData.data, imageData.width, imageData.height);
+
+      if (!code?.data) {
+        setError('QR Code non détecté sur cette image. Rapproche-toi bien du QR Code Pronote et réessaie.');
+        return;
+      }
+      setPnQrJson(code.data);
+      setPnQrScanned(true);
+    } catch {
+      setError('Impossible de lire l’image du QR Code.');
+    } finally {
+      e.target.value = '';
+    }
+  }
 
   async function handleSearchSchools(e) {
     if (e) e.preventDefault();
@@ -118,6 +158,8 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
       if (res.requiresQcm) {
         setEdQcm({
           token: res.token,
+          gtk: res.gtk,
+          cookie: res.cookie,
           question: res.question,
           propositions: res.propositions || [],
         });
@@ -149,6 +191,8 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
         identifiant: edUser.trim(),
         motdepasse: edPass,
         token: edQcm.token,
+        gtk: edQcm.gtk,
+        cookie: edQcm.cookie,
         choiceRaw,
       });
       setEdQcm(null);
@@ -606,14 +650,36 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
               <>
                 <p className="helper-text">
                   Sur Pronote web (via ton ENT), clique sur l’icône QR Code en haut à côté de ton nom,
-                  choisis un code PIN à 4 chiffres, puis colle le contenu du QR Code ci-dessous.
+                  choisis un code PIN à 4 chiffres, puis scanne le QR Code ou prends-le en photo ci-dessous :
                 </p>
+
+                <label className="btn-secondary qr-upload-btn">
+                  <Camera size={18} />
+                  <span>{pnQrScanned ? 'QR Code détecté ! (Changer)' : 'Scanner / Photo du QR Code'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleQrPhotoUpload}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+
+                {pnQrScanned && (
+                  <div className="qcm-badge">
+                    <CheckCircle2 size={16} /> QR Code lu avec succès ! Entre maintenant ton code PIN.
+                  </div>
+                )}
+
                 <label className="field">
-                  <span>Contenu JSON du QR Code Pronote</span>
+                  <span>Ou colle le contenu JSON du QR Code</span>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={pnQrJson}
-                    onChange={(e) => setPnQrJson(e.target.value)}
+                    onChange={(e) => {
+                      setPnQrJson(e.target.value);
+                      setPnQrScanned(false);
+                    }}
                     placeholder='{"jeton":"...","login":"...","url":"..."}'
                     required
                   />

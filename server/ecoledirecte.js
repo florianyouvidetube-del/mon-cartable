@@ -1,7 +1,7 @@
 const ED_API_BASE = 'https://api.ecoledirecte.com/v3';
-const ED_VERSION = '4.68.1';
+const ED_VERSION = '4.75.0';
 const USER_AGENT =
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1';
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
 async function getGtkSession() {
   const res = await fetch(`${ED_API_BASE}/login.awp?gtk=1&v=${ED_VERSION}`, {
@@ -75,8 +75,8 @@ export function normalizeEdSubject(raw) {
     .replace(/histoire[- ]geographie/i, 'Histoire-Géo');
 }
 
-export async function loginEcoleDirecte({ identifiant, motdepasse, fa = null }) {
-  const { gtk, cookie } = await getGtkSession();
+export async function loginEcoleDirecte({ identifiant, motdepasse, fa = null, gtkSession = null }) {
+  const { gtk, cookie } = gtkSession?.gtk ? gtkSession : await getGtkSession();
 
   const loginPayload = {
     identifiant,
@@ -105,6 +105,8 @@ export async function loginEcoleDirecte({ identifiant, motdepasse, fa = null }) 
     return {
       requiresQcm: true,
       token: qcmRes.token,
+      gtk,
+      cookie,
       question: decodeBase64Utf8(data.question || ''),
       propositions: (data.propositions || []).map((p) => ({
         raw: p,
@@ -154,12 +156,14 @@ export async function verifyEcoleDirecteQcm({
   motdepasse,
   token,
   choiceRaw,
+  gtk = '',
+  cookie = '',
 }) {
-  const { gtk, cookie } = await getGtkSession();
+  const session = gtk ? { gtk, cookie } : await getGtkSession();
   const res = await edPost(
     `/connexion/doubleauth.awp?verbe=post&v=${ED_VERSION}`,
     { choix: choiceRaw },
-    { token, gtk, cookie }
+    { token, gtk: session.gtk, cookie: session.cookie }
   );
 
   if (res.json.code !== 200 || !res.json.data?.cn || !res.json.data?.cv) {
@@ -167,6 +171,7 @@ export async function verifyEcoleDirecteQcm({
   }
 
   const fa = { cn: res.json.data.cn, cv: res.json.data.cv };
+  // Fresh GTK for the final login call with fa token
   return loginEcoleDirecte({ identifiant, motdepasse, fa });
 }
 

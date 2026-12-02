@@ -1,14 +1,48 @@
 import crypto from 'node:crypto';
 import {
   AccountKind,
+  cleanURL,
   createSessionHandle,
   geolocation,
+  instance,
   loginCredentials,
   loginQrCode,
   loginToken,
   timetableFromIntervals,
   parseTimetable,
 } from 'pawnote';
+
+/**
+ * Pronote 2026.2+ removed the `>PRONOTE x.y.z` HTML marker and added a semicolon
+ * in `Start ({...});} catch` on mobile.*.html pages, which breaks pawnote 1.6.2's
+ * HTML parser (`PageUnavailableError`). This fetcher normalizes that HTML cleanly.
+ */
+async function pronote2026Fetcher(options) {
+  const res = await fetch(options.url, {
+    method: options.method || 'GET',
+    headers: options.headers,
+    body: options.content,
+    redirect: options.redirect || 'follow',
+  });
+  let content = await res.text();
+  const urlStr = String(options.url);
+
+  if (/mobile\.(eleve|parent|professeur)\.html/i.test(urlStr) && content.includes('Start')) {
+    if (!/>PRONOTE \d+\.\d+\.\d+/.test(content)) {
+      content = content.replace('</head>', '<!-- >PRONOTE 2026.2.8 --></head>');
+    }
+    content = content.replace(
+      /Start\s*\((\{[^}]*\})\)\s*;\s*\}\s*catch/g,
+      'Start($1)}catch'
+    );
+  }
+
+  return {
+    status: res.status,
+    headers: res.headers,
+    content,
+  };
+}
 
 function formatDateYYYYMMDD(date) {
   const y = date.getFullYear();
@@ -75,6 +109,29 @@ async function extractTimetable(session) {
   );
 }
 
+function formatPronoteError(err, casURL) {
+  const name = err?.name || '';
+  if (name === 'BadCredentialsError') {
+    if (casURL) {
+      return 'Cet établissement passe par un ENT (connexion directe refusée). Utilise l’onglet « QR Code (ENT) » juste au-dessus !';
+    }
+    return 'Identifiant ou mot de passe Pronote incorrect. Si tu passes habituellement par un ENT, utilise l’onglet « QR Code (ENT) ».';
+  }
+  if (name === 'SuspendedIPError' || name === 'RateLimitedError') {
+    return 'Pronote a temporairement bloqué les tentatives depuis ce serveur. Réessaie dans quelques minutes ou utilise le QR Code.';
+  }
+  if (name === 'AccountDisabledError') {
+    return 'Ce compte Pronote est désactivé.';
+  }
+  if (name === 'SecurityError') {
+    return 'Pronote demande une étape de sécurité (code PIN ou double authentification) : connecte-toi d’abord sur Pronote web ou utilise le QR Code.';
+  }
+  if (name === 'PageUnavailableError') {
+    return 'Adresse Pronote introuvable ou établissement indisponible. Vérifie le lien ou utilise le QR Code.';
+  }
+  return err?.message || 'Impossible de se connecter à Pronote.';
+}
+
 export async function loginPronoteCredentials({
   url,
   username,
@@ -82,86 +139,112 @@ export async function loginPronoteCredentials({
   kind = 'student',
   deviceUUID = crypto.randomUUID(),
 }) {
-  const session = createSessionHandle();
+  const cleanedUrl = cleanURL(url.trim());
+  let casURL = null;
+
+  try {
+    const info = await instance(cleanedUrl);
+    casURL = info?.casURL || null;
+  } catch {
+    // Continue anyway
+  }
+
+  const session = createSessionHandle(pronote2026Fetcher);
   const accountKind = kind === 'parent' ? AccountKind.PARENT : AccountKind.STUDENT;
 
-  const refresh = await loginCredentials(session, {
-    url: url.trim(),
-    username: username.trim(),
-    password,
-    kind: accountKind,
-    deviceUUID,
-  });
-
-  const lessons = await extractTimetable(session);
-
-  return {
-    provider: 'pronote',
-    studentName: session.user?.name || username,
-    schoolName: session.user?.resources?.[0]?.establishmentName || '',
-    auth: {
-      url: refresh.url,
-      username: refresh.username,
-      token: refresh.token,
-      kind: refresh.kind,
+  try {
+    const refresh = await loginCredentials(session, {
+      url: cleanedUrl,
+      username: username.trim(),
+      password,
+      kind: accountKind,
       deviceUUID,
-    },
-    lessons,
-  };
+    });
+
+    const lessons = await extractTimetable(session);
+
+    return {
+      provider: 'pronote',
+      studentName: session.user?.name || username,
+      schoolName: session.user?.resources?.[0]?.establishmentName || '',
+      auth: {
+        url: refresh.url,
+        username: refresh.username,
+        token: refresh.token,
+        kind: refresh.kind,
+        deviceUUID,
+      },
+      lessons,
+    };
+  } catch (err) {
+    throw new Error(formatPronoteError(err, casURL));
+  }
 }
 
 export async function loginPronoteQr({ qrData, pin, deviceUUID = crypto.randomUUID() }) {
-  const session = createSessionHandle();
+  const session = createSessionHandle(pronote2026Fetcher);
   let parsedQr = qrData;
   if (typeof qrData === 'string') {
-    parsedQr = JSON.parse(qrData);
+    try {
+      parsedQr = JSON.parse(qrData);
+    } catch {
+      throw new Error('Format du QR Code invalide. Scanne ou colle le contenu JSON complet du QR Code Pronote.');
+    }
   }
 
-  const refresh = await loginQrCode(session, {
-    qr: parsedQr,
-    pin: String(pin).trim(),
-    deviceUUID,
-  });
-
-  const lessons = await extractTimetable(session);
-
-  return {
-    provider: 'pronote',
-    studentName: session.user?.name || refresh.username,
-    schoolName: session.user?.resources?.[0]?.establishmentName || '',
-    auth: {
-      url: refresh.url,
-      username: refresh.username,
-      token: refresh.token,
-      kind: refresh.kind,
+  try {
+    const refresh = await loginQrCode(session, {
+      qr: parsedQr,
+      pin: String(pin).trim(),
       deviceUUID,
-    },
-    lessons,
-  };
+    });
+
+    const lessons = await extractTimetable(session);
+
+    return {
+      provider: 'pronote',
+      studentName: session.user?.name || refresh.username,
+      schoolName: session.user?.resources?.[0]?.establishmentName || '',
+      auth: {
+        url: refresh.url,
+        username: refresh.username,
+        token: refresh.token,
+        kind: refresh.kind,
+        deviceUUID,
+      },
+      lessons,
+    };
+  } catch (err) {
+    throw new Error(formatPronoteError(err, null));
+  }
 }
 
 export async function refreshPronoteTimetable({ url, username, token, kind, deviceUUID }) {
-  const session = createSessionHandle();
-  const refresh = await loginToken(session, {
-    url,
-    username,
-    token,
-    kind,
-    deviceUUID,
-  });
-
-  const lessons = await extractTimetable(session);
-
-  return {
-    auth: {
-      url: refresh.url,
-      username: refresh.username,
-      token: refresh.token,
-      kind: refresh.kind,
+  const session = createSessionHandle(pronote2026Fetcher);
+  try {
+    const refresh = await loginToken(session, {
+      url: cleanURL(url),
+      username,
+      token,
+      kind,
       deviceUUID,
-    },
-    lessons,
-  };
+    });
+
+    const lessons = await extractTimetable(session);
+
+    return {
+      auth: {
+        url: refresh.url,
+        username: refresh.username,
+        token: refresh.token,
+        kind: refresh.kind,
+        deviceUUID,
+      },
+      lessons,
+    };
+  } catch (err) {
+    throw new Error(formatPronoteError(err, null));
+  }
 }
 
 function normalizeForSearch(str) {
