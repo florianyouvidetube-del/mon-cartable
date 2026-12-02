@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import jsQR from 'jsqr';
 import {
   Backpack,
@@ -17,6 +17,7 @@ import {
   MapPin,
   X,
   Camera,
+  Image as ImageIcon,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -56,6 +57,70 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
   const [pnQrJson, setPnQrJson] = useState('');
   const [pnQrScanned, setPnQrScanned] = useState(false);
   const [pnPin, setPnPin] = useState('');
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const scanTimerRef = useRef(null);
+
+  function stopCamera() {
+    if (scanTimerRef.current) {
+      clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraOpen(false);
+  }
+
+  useEffect(() => {
+    return () => stopCamera();
+  }, []);
+
+  async function startCamera() {
+    setError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Caméra en direct indisponible sur ce navigateur. Utilise « Importer une photo / capture ».');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraOpen(true);
+
+      setTimeout(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        video.play().catch(() => {});
+
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+        scanTimerRef.current = setInterval(() => {
+          if (!video || video.readyState < 2 || !video.videoWidth) return;
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(imageData.data, imageData.width, imageData.height, {
+            inversionAttempts: 'dontInvert',
+          });
+          if (code?.data) {
+            setPnQrJson(code.data);
+            setPnQrScanned(true);
+            stopCamera();
+          }
+        }, 180);
+      }, 100);
+    } catch {
+      setError('Accès à la caméra refusé. Autorise la caméra ou utilise « Importer une photo / capture ».');
+    }
+  }
 
   async function handleQrPhotoUpload(e) {
     const file = e.target.files?.[0];
@@ -686,20 +751,49 @@ export default function OnboardingConnect({ onConnected, onOpenShare }) {
               <>
                 <p className="helper-text">
                   Sur Pronote web (via ton ENT), clique sur l’icône QR Code en haut à côté de ton nom,
-                  choisis un code PIN à 4 chiffres, puis scanne le QR Code ou prends-le en photo ci-dessous :
+                  choisis un code PIN à 4 chiffres, puis scanne le QR Code (valable 10 min) :
                 </p>
 
-                <label className="btn-secondary qr-upload-btn">
-                  <Camera size={18} />
-                  <span>{pnQrScanned ? 'QR Code détecté ! (Changer)' : 'Scanner / Photo du QR Code'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handleQrPhotoUpload}
-                    style={{ display: 'none' }}
-                  />
-                </label>
+                {cameraOpen ? (
+                  <div className="qr-camera-box">
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      muted
+                      className="qr-camera-video"
+                    />
+                    <div className="qr-camera-frame" />
+                    <button
+                      type="button"
+                      className="btn-secondary qr-camera-close"
+                      onClick={stopCamera}
+                    >
+                      <X size={16} /> Fermer la caméra
+                    </button>
+                  </div>
+                ) : (
+                  <div className="qr-action-stack">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={startCamera}
+                    >
+                      <Camera size={18} />
+                      <span>{pnQrScanned ? 'Rescanner avec la caméra' : 'Scanner avec la caméra'}</span>
+                    </button>
+
+                    <label className="link-btn-inline muted-link" style={{ justifyContent: 'center', cursor: 'pointer' }}>
+                      <ImageIcon size={15} />
+                      <span>Ou importer une photo / capture d’écran</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleQrPhotoUpload}
+                        style={{ display: 'none' }}
+                      />
+                    </label>
+                  </div>
+                )}
 
                 {pnQrScanned && (
                   <div className="qcm-badge">

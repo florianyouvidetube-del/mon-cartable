@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import forge from 'node-forge';
 import {
   AccountKind,
   cleanURL,
@@ -12,35 +13,128 @@ import {
   parseTimetable,
 } from 'pawnote';
 
-/**
- * Pronote 2026.2+ removed the `>PRONOTE x.y.z` HTML marker and added a semicolon
- * in `Start ({...});} catch` on mobile.*.html pages, which breaks pawnote 1.6.2's
- * HTML parser (`PageUnavailableError`). This fetcher normalizes that HTML cleanly.
- */
-async function pronote2026Fetcher(options) {
-  const res = await fetch(options.url, {
-    method: options.method || 'GET',
-    headers: options.headers,
-    body: options.content,
-    redirect: options.redirect || 'follow',
-  });
-  let content = await res.text();
-  const urlStr = String(options.url);
+function aesEncrypt(text, keyBuf, ivBuf) {
+  const key = forge.md.md5.create().update(keyBuf.bytes()).digest();
+  const iv = ivBuf.length()
+    ? forge.md.md5.create().update(ivBuf.bytes()).digest()
+    : forge.util.createBuffer().fillWithByte(0, 16);
+  const cipher = forge.cipher.createCipher('AES-CBC', key);
+  cipher.start({ iv });
+  cipher.update(forge.util.createBuffer(forge.util.encodeUtf8(text)));
+  cipher.finish();
+  return cipher.output.toHex();
+}
 
-  if (/mobile\.(eleve|parent|professeur)\.html/i.test(urlStr) && content.includes('Start')) {
-    if (!/>PRONOTE \d+\.\d+\.\d+/.test(content)) {
-      content = content.replace('</head>', '<!-- >PRONOTE 2026.2.8 --></head>');
-    }
-    content = content.replace(
-      /Start\s*\((\{[^}]*\})\)\s*;\s*\}\s*catch/g,
-      'Start($1)}catch'
-    );
+function decryptQrField(hexStr, pin) {
+  const key = forge.md.md5.create().update(String(pin)).digest();
+  const iv = forge.util.createBuffer().fillWithByte(0, 16);
+  const decipher = forge.cipher.createDecipher('AES-CBC', key);
+  decipher.start({ iv });
+  decipher.update(forge.util.createBuffer(forge.util.binary.hex.decode(hexStr)));
+  const ok = decipher.finish();
+  if (!ok) throw new Error('PIN_INVALID');
+  return forge.util.decodeUtf8(decipher.output.bytes());
+}
+
+function addDummyAlea(str) {
+  let out = '';
+  for (let i = 0; i < str.length; i++) {
+    out += str[i] + '0';
   }
+  return out;
+}
 
-  return {
-    status: res.status,
-    headers: res.headers,
-    content,
+/**
+ * Pronote 2026.2+ introduced two breaking changes vs pawnote 1.6.2:
+ * 1. `Start ({...});} catch` (extra semicolon before `} catch`) on mobile.*.html.
+ * 2. Direct challenge encryption: server sends plaintext challenge in `Identification`
+ *    and expects `AES(challenge)` directly (no decrypt + enleverAlea step).
+ *
+ * This custom fetcher normalizes both so loginCredentials, loginQrCode, and loginToken
+ * all work natively on Pronote 2026.2+ (as well as older Pronote versions).
+ */
+function createPronote2026Fetcher({ username, secret }) {
+  let currentUsername = username;
+  let currentSecret = secret;
+  let aesIV = null;
+  let is2026OrNewer = false;
+
+  return async function pronote2026Fetcher(options) {
+    const urlStr = String(options.url);
+
+    // Capture aesIV sent by pawnote in FonctionParametres
+    if (options.content && urlStr.includes('appelfonction')) {
+      try {
+        const reqJson = JSON.parse(options.content);
+        if (reqJson.id === 'FonctionParametres' && reqJson.dataSec?.data?.Uuid) {
+          aesIV = forge.util.decode64(reqJson.dataSec.data.Uuid);
+        }
+      } catch {
+        // ignore non-JSON
+      }
+    }
+
+    const res = await fetch(options.url, {
+      method: options.method || 'GET',
+      headers: options.headers,
+      body: options.content,
+      redirect: options.redirect || 'follow',
+    });
+    let content = await res.text();
+
+    if (/mobile\.(eleve|parent|professeur)\.html/i.test(urlStr) && content.includes('Start')) {
+      const verMatch = content.match(/>PRONOTE (\d+)\.(\d+)\.(\d+)/);
+      if (verMatch) {
+        is2026OrNewer = Number(verMatch[1]) >= 2026;
+      } else {
+        is2026OrNewer = true;
+        content = content.replace('</head>', '<!-- >PRONOTE 2026.2.8 --></head>');
+      }
+      content = content.replace(
+        /Start\s*\((\{[^}]*\})\)\s*;\s*\}\s*catch/g,
+        'Start($1)}catch'
+      );
+    }
+
+    if (is2026OrNewer && aesIV && urlStr.includes('appelfonction')) {
+      try {
+        const respJson = JSON.parse(content);
+        const d = respJson.dataSec?.data;
+
+        // Track updated login/token if pawnote chains into loginToken automatically
+        if (respJson.id === 'Identification' && d?.login) {
+          currentUsername = d.login;
+        }
+        if (respJson.id === 'Authentification' && d?.jetonConnexionAppliMobile) {
+          currentSecret = d.jetonConnexionAppliMobile;
+        }
+
+        // Adapt Pronote 2026.2+ direct challenge to pawnote 1.6.2 decrypt-then-encrypt flow
+        if (respJson.id === 'Identification' && d?.challenge) {
+          const u = d.modeCompLog === 1 ? currentUsername.toLowerCase() : currentUsername;
+          const p = d.modeCompMdp === 1 ? currentSecret.toLowerCase() : currentSecret;
+          const hash = forge.md.sha256
+            .create()
+            .update(d.alea ?? '')
+            .update(forge.util.encodeUtf8(p))
+            .digest()
+            .toHex()
+            .toUpperCase();
+          const keyBuf = forge.util.createBuffer(u + hash);
+          const ivBuf = forge.util.createBuffer(aesIV);
+          d.challenge = aesEncrypt(addDummyAlea(d.challenge), keyBuf, ivBuf);
+          content = JSON.stringify(respJson);
+        }
+      } catch {
+        // ignore non-JSON
+      }
+    }
+
+    return {
+      status: res.status,
+      headers: res.headers,
+      content,
+    };
   };
 }
 
@@ -109,9 +203,15 @@ async function extractTimetable(session) {
   );
 }
 
-function formatPronoteError(err, casURL) {
+function formatPronoteError(err, casURL, isQr = false) {
   const name = err?.name || '';
+  if (err?.message === 'PIN_INVALID') {
+    return 'Code PIN incorrect pour ce QR Code. Vérifie les 4 chiffres saisis sur Pronote.';
+  }
   if (name === 'BadCredentialsError') {
+    if (isQr) {
+      return 'Code PIN incorrect ou QR Code expiré (un QR Code Pronote n’est valable que 10 minutes — génère-en un nouveau sur Pronote web).';
+    }
     if (casURL) {
       return 'Cet établissement passe par un ENT (connexion directe refusée). Utilise l’onglet « QR Code (ENT) » juste au-dessus !';
     }
@@ -140,6 +240,7 @@ export async function loginPronoteCredentials({
   deviceUUID = crypto.randomUUID(),
 }) {
   const cleanedUrl = cleanURL(url.trim());
+  const cleanUser = username.trim();
   let casURL = null;
 
   try {
@@ -149,13 +250,15 @@ export async function loginPronoteCredentials({
     // Continue anyway
   }
 
-  const session = createSessionHandle(pronote2026Fetcher);
+  const session = createSessionHandle(
+    createPronote2026Fetcher({ username: cleanUser, secret: password })
+  );
   const accountKind = kind === 'parent' ? AccountKind.PARENT : AccountKind.STUDENT;
 
   try {
     const refresh = await loginCredentials(session, {
       url: cleanedUrl,
-      username: username.trim(),
+      username: cleanUser,
       password,
       kind: accountKind,
       deviceUUID,
@@ -165,7 +268,7 @@ export async function loginPronoteCredentials({
 
     return {
       provider: 'pronote',
-      studentName: session.user?.name || username,
+      studentName: session.user?.name || cleanUser,
       schoolName: session.user?.resources?.[0]?.establishmentName || '',
       auth: {
         url: refresh.url,
@@ -177,25 +280,48 @@ export async function loginPronoteCredentials({
       lessons,
     };
   } catch (err) {
-    throw new Error(formatPronoteError(err, casURL));
+    throw new Error(formatPronoteError(err, casURL, false));
   }
 }
 
 export async function loginPronoteQr({ qrData, pin, deviceUUID = crypto.randomUUID() }) {
-  const session = createSessionHandle(pronote2026Fetcher);
   let parsedQr = qrData;
   if (typeof qrData === 'string') {
     try {
       parsedQr = JSON.parse(qrData);
     } catch {
-      throw new Error('Format du QR Code invalide. Scanne ou colle le contenu JSON complet du QR Code Pronote.');
+      throw new Error('Format du QR Code invalide. Scanne le QR Code affiché dans Pronote.');
     }
   }
 
+  if (!parsedQr?.url || !parsedQr?.login || !parsedQr?.jeton) {
+    throw new Error('Ce QR Code n’est pas un QR Code de connexion Pronote.');
+  }
+
+  // Strip query string from url if present so pawnote's Ce() parses the .html filename cleanly
+  const normalizedQr = {
+    ...parsedQr,
+    url: String(parsedQr.url).split('?')[0],
+  };
+
+  const cleanPin = String(pin).trim();
+  let qrUsername;
+  let qrToken;
+  try {
+    qrUsername = decryptQrField(normalizedQr.login, cleanPin);
+    qrToken = decryptQrField(normalizedQr.jeton, cleanPin);
+  } catch (err) {
+    throw new Error(formatPronoteError(err, null, true));
+  }
+
+  const session = createSessionHandle(
+    createPronote2026Fetcher({ username: qrUsername, secret: qrToken })
+  );
+
   try {
     const refresh = await loginQrCode(session, {
-      qr: parsedQr,
-      pin: String(pin).trim(),
+      qr: normalizedQr,
+      pin: cleanPin,
       deviceUUID,
     });
 
@@ -215,12 +341,14 @@ export async function loginPronoteQr({ qrData, pin, deviceUUID = crypto.randomUU
       lessons,
     };
   } catch (err) {
-    throw new Error(formatPronoteError(err, null));
+    throw new Error(formatPronoteError(err, null, true));
   }
 }
 
 export async function refreshPronoteTimetable({ url, username, token, kind, deviceUUID }) {
-  const session = createSessionHandle(pronote2026Fetcher);
+  const session = createSessionHandle(
+    createPronote2026Fetcher({ username, secret: token })
+  );
   try {
     const refresh = await loginToken(session, {
       url: cleanURL(url),
@@ -243,7 +371,7 @@ export async function refreshPronoteTimetable({ url, username, token, kind, devi
       lessons,
     };
   } catch (err) {
-    throw new Error(formatPronoteError(err, null));
+    throw new Error(formatPronoteError(err, null, false));
   }
 }
 
